@@ -261,6 +261,19 @@ class DshTasks:
         latest = ends[-1] if ends else None
         previous = self.store.observation(owner, sid, "last_end")
         marker = [latest.get("id"), latest.get("revision")] if latest else []
+        from .execution import read_execution
+        execution = await read_execution(self.client, session, self.options)
+        self.store.observe(owner, sid, "execution_state", execution)
+        stop_marker = marker if execution["state"] == "stopped" else []
+        last_stop = self.store.observation(owner, sid, "last_stop") or []
+        if previous is not None and stop_marker and stop_marker != last_stop:
+            event_id = stable_id(owner, sid, "end", marker)
+            self.store.enqueue(event_id, owner, sid, {"kind": "error" if (latest.get("content") or {}).get("reason", {}).get("kind") == "error" else "turn_ended",
+                "status": latest.get("status"), "sequence": latest.get("source", {}).get("lastSeq")})
+            self.store.requeue_suppressed(event_id)
+        # Unknown observations must not reset a confirmed episode and create duplicates.
+        if execution["state"] != "unknown":
+            self.store.observe(owner, sid, "last_stop", stop_marker)
         if previous is not None and marker and marker != previous:
             self.store.enqueue(stable_id(owner, sid, "end", marker), owner, sid,
                                {"kind": "error" if (latest.get("content") or {}).get("reason", {}).get("kind") == "error" else "turn_ended",

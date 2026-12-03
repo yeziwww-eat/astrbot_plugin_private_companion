@@ -67,6 +67,8 @@ async def deferred_background(service, owner, session, report_id):
 async def prepare_end_report(service, session, report):
     """Return None on denial, before any event, admission or chat-model build."""
     owner, sid = report['owner'], session['externalSessionId']
+    from .execution import read_execution
+    execution = await read_execution(service.client, session, service.options)
     progress = service.store.observation(owner, sid, 'end_summary:' + report['id'])
     if progress is None:
         raw = await read_progress(service.client, session)
@@ -78,13 +80,21 @@ async def prepare_end_report(service, session, report):
         previous = service.store.observation(owner, sid, 'last_report')
         decision = await judge_completion(service, {**progress, 'previous_delivered_report': previous})
         service.store.observe(owner, sid, decision_name, decision)
+    if execution["state"] == "stopped":
+        # Scheduling is native state, independent of semantic completion.
+        # Do not cache this override: a later resume invalidates it.
+        decision = {**decision, "notify": True, "notification": "execution_stopped",
+                    "reason": "本轮已结束且原生目标状态确认当前不会自动续跑；这不表示任务已完成。"}
     if decision.get('notify') is not True:
         service.store.report_state(report['id'], 'suppressed')
         logger.info('[CompanionV2] DSH end gate denied report=%s chat_model_called=false', report['id'])
         return None
     background, ids = await deferred_background(service, owner, session, report['id'])
-    material = {**progress, 'completion_assessment': decision,
+    material = {**progress, 'completion_assessment': decision, 'execution': execution,
                 'caution': '判断只是基于摘要的建议，不是独立验收；本轮进展优先。'}
+    if decision.get("notification") == "execution_stopped":
+        material["caution"] = ("本轮已停且当前没有自动续跑。说明停在何处、已做什么、未完成什么；"
+                               "暂停或目标被标记完成均不等于独立验收成功。不要虚构恢复目标或主动执行继续。")
     if background:
         material['previous_unreported_background'] = background
     logger.info('[CompanionV2] DSH end gate allowed report=%s deferred_rounds=%s', report['id'], len(ids))

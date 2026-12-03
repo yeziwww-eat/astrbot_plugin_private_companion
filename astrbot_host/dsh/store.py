@@ -82,5 +82,12 @@ class BridgeStore:
         with self.db:
             self.db.execute("UPDATE reports SET state=? WHERE id=?", (state, event_id))
 
+    def requeue_suppressed(self, event_id):
+        # A newly observed native stop may promote a previously denied end.
+        # Never replay sent/unknown/expired network outcomes.
+        with self.db:
+            return self.db.execute("UPDATE reports SET state='pending' WHERE id=? AND state='suppressed'",
+                                   (event_id,)).rowcount == 1
+
     def close(self):
         self.db.close()

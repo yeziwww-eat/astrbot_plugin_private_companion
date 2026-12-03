@@ -161,6 +161,17 @@ async def deliver_report(service, session, report):
                                       computer_use_runtime="none", add_cron_tools=False,
                                       provider_settings={}, subagent_orchestrator={})
         from .report_gate import logger as gate_logger
+        if progress.get("completion_assessment", {}).get("notification") == "execution_stopped":
+            from .execution import read_execution
+            fresh_execution = await read_execution(service.client, session, service.options)
+            if fresh_execution["state"] != "stopped":
+                service.store.report_state(report["id"], "suppressed")
+                gate_logger.info("[CompanionV2] DSH stop withdrawn before chat report=%s", report["id"])
+                return
+            progress["execution"] = fresh_execution
+            request.prompt = REPORT_INSTRUCTION + "\n\n外部事件数据：\n" + json.dumps(
+                {"task_id": session["externalSessionId"], "title": session.get("title"),
+                 "event": report["payload"], "progress": progress}, ensure_ascii=False)
         gate_logger.info("[CompanionV2] DSH chat model build report=%s kind=%s", report["id"], report["payload"].get("kind"))
         built = await build_main_agent(event=event, plugin_context=service.context, config=config,
                                        req=request, apply_reset=False)
@@ -205,6 +216,11 @@ async def deliver_report(service, session, report):
             service.store.report_state(report["id"], "expired")
             return
         service.check_binding(current_binding, prepared["context"])
+        if progress.get("completion_assessment", {}).get("notification") == "execution_stopped":
+            from .execution import read_execution
+            if (await read_execution(service.client, session, service.options))["state"] != "stopped":
+                service.store.report_state(report["id"], "suppressed")
+                return
         # Persist an unknown boundary BEFORE network send. Crash/partial send
         # must not silently replay an approval notification as a new request.
         service.store.report_state(report["id"], "unknown")
