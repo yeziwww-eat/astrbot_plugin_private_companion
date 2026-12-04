@@ -61,6 +61,8 @@ Question forms preserve native DSH question/option IDs. Multiple questions requi
 
 The integration stores only its own subscription bindings, bounded polling observations, idempotency receipts, and report state in the companion data directory. Internal task reports are tagged in process-local provenance and are not recorded as a fabricated user utterance or ordinary memory/relationship observation. Mutations use a stable client message ID; after a timeout with unknown outcome, query DSH rather than repeating the control.
 
+Polling checks native `session.getState` availability before reading snapshots or notices. Archived, missing or unavailable sources retain their bindings and pending reports, but suspend history/notice reads and report generation until the source is available again. A bounded reason code and hashed task reference are logged once per availability transition; routine checks do not repeat the same warning. Unarchiving in DSH restores monitoring automatically and does not start or resume task execution.
+
 Disable `dsh_tasks.enabled` or remove an owner ID to stop polling/delivery; unbind a task with the command above. Revoke the Bridge in DSH itself if local access should be disabled entirely.
 
 This is an experimental integration against the DSH private local Bridge protocol. Keep DSH updated and test against the exact Bridge version before enabling it for important work.

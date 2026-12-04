@@ -256,6 +256,22 @@ class DshTasks:
         if str(session.get("peer_id")) not in {str(x) for x in self.options.get("owner_ids", [])}:
             return
         sid = session["externalSessionId"]
+        state = await self.client.request("session.getState", identity(session))
+        source = state.get("sourceState") or {}
+        availability = source.get("availability")
+        unavailable = state.get("status") == "blocked" or availability in {"blocked", "missing", "unavailable", "archived"}
+        previous_source = self.store.observation(owner, sid, "poll_source")
+        # Store only bounded classifications, never upstream messages or paths.
+        reason = source.get("reason")
+        safe_reason = reason if reason in {"archived_in_dsh", "not_found_in_dsh", "not_visible_in_dsh", "read_failed"} else "unavailable"
+        current_source = {"available": not unavailable, "reason": safe_reason if unavailable else None}
+        self.store.observe(owner, sid, "poll_source", current_source)
+        if unavailable:
+            if previous_source != current_source:
+                logger.info("[CompanionV2] DSH task monitoring suspended task_ref=%s reason=%s", stable_id(owner, sid)[:12], safe_reason)
+            return
+        if previous_source and previous_source.get("available") is False:
+            logger.info("[CompanionV2] DSH task monitoring resumed task_ref=%s", stable_id(owner, sid)[:12])
         snapshot = await self.client.snapshot(session, limit=100)
         ends = [item for item in snapshot.get("items", []) if item.get("type") == "turn.end"]
         latest = ends[-1] if ends else None
@@ -290,6 +306,9 @@ class DshTasks:
 
     async def _deliver_pending(self, session, report):
         from .reply import deliver_report
+        source = self.store.observation(report["owner"], session["externalSessionId"], "poll_source")
+        if source and source.get("available") is False:
+            return
         try:
             await deliver_report(self, session, report)
         except asyncio.CancelledError:
